@@ -1,40 +1,53 @@
 package main
 
 import (
-	"image/color"
+	"bytes"
+	"image"
+	"image/png"
 	"testing"
 )
 
-// TestIconRegions 校验可爱图标各关键区域颜色符合预期（不依赖人工目检）。
-func TestIconRegions(t *testing.T) {
-	const S = 256.0
-	// 四角应为透明
-	for _, p := range [][2]float64{{4, 4}, {S - 4, 4}, {4, S - 4}, {S - 4, S - 4}} {
-		r, g, b, a := iconPixel(p[0], p[1], S)
+// TestMakeIconPixels 校验内嵌 SVG 渲染出的托盘图标：ICO 容器可解、四角透明、中心为青色系。
+func TestMakeIconPixels(t *testing.T) {
+	data := makeIcon()
+	if len(data) == 0 {
+		t.Fatal("makeIcon 返回空")
+	}
+	// ICO 容器：6 字节 ICONDIR + 16 字节 ICONDIRENTRY，其后为内嵌 PNG 数据
+	const pngOffset = 6 + 16
+	if len(data) <= pngOffset {
+		t.Fatalf("ICO 数据过短: %d", len(data))
+	}
+	img, err := png.Decode(bytes.NewReader(data[pngOffset:]))
+	if err != nil {
+		t.Fatalf("解码 ICO 内嵌 PNG 失败: %v", err)
+	}
+	b := img.Bounds()
+	w, h := b.Dx(), b.Dy()
+	if w != h {
+		t.Fatalf("图标应为正方形，实际 %dx%d", w, h)
+	}
+
+	// 四角应透明（SVG 圆角外为透明）
+	for _, p := range []image.Point{
+		{b.Min.X + 2, b.Min.Y + 2},
+		{b.Max.X - 3, b.Min.Y + 2},
+		{b.Min.X + 2, b.Max.Y - 3},
+		{b.Max.X - 3, b.Max.Y - 3},
+	} {
+		_, _, _, a := img.At(p.X, p.Y).RGBA()
 		if a != 0 {
-			t.Fatalf("期望四角透明，但 (%v,%v) alpha=%d", p[0], p[1], a)
+			t.Fatalf("期望四角透明，但 (%d,%d) alpha=%d", p.X, p.Y, a)
 		}
-		_ = r; _ = g; _ = b
 	}
-	// 主体中心应为蓝色且不透明
-	cr, cg, cb, ca := iconPixel(S/2, S/2, S)
-	if ca == 0 || !(cb > cg && cg > cr) {
-		t.Fatalf("主体中心应为蓝色不透明，实际 (r=%d,g=%d,b=%d,a=%d)", cr, cg, cb, ca)
+
+	// 中心应为青色系（SVG 中央胶囊 #08979C：b>g>r）
+	cx, cy := (b.Min.X+b.Max.X)/2, (b.Min.Y+b.Max.Y)/2
+	r, g, bl, a := img.At(cx, cy).RGBA()
+	if a == 0 {
+		t.Fatal("中心不应透明")
 	}
-	// 左眼（白底）区域：取眼睛上沿、避开瞳孔
-	er, eg, eb, ea := iconPixel(S/2-S*0.17, S/2-S*0.12-S*0.10, S)
-	if ea == 0 || er < 200 || eg < 200 || eb < 200 {
-		t.Fatalf("眼睛应为白色，实际 (r=%d,g=%d,b=%d,a=%d)", er, eg, eb, ea)
+	if r >= g || g >= bl {
+		t.Fatalf("中心应为青色系(b>g>r)，实际 r=%d g=%d b=%d", r, g, bl)
 	}
-	// 嘴巴（深色）区域：下半圆中心
-	mr, mg, mb, ma := iconPixel(S/2, S/2+S*0.2+S*0.05, S)
-	if ma == 0 || mr > 80 || mg > 80 || mb > 80 {
-		t.Fatalf("嘴巴应为深色，实际 (r=%d,g=%d,b=%d,a=%d)", mr, mg, mb, ma)
-	}
-	// 在线点（绿色）区域：右下角（圆内）
-	gr, gg, gb, ga := iconPixel(S/2+S*0.24, S/2+S*0.24, S)
-	if ga == 0 || gg <= gr || gg <= gb {
-		t.Fatalf("在线点应为绿色，实际 (r=%d,g=%d,b=%d,a=%d)", gr, gg, gb, ga)
-	}
-	_ = color.RGBA{}
 }

@@ -61,6 +61,12 @@ func TestHTTPServerConfigAPI(t *testing.T) {
 
 func TestHTTPServerStatusAndUpdate(t *testing.T) {
 	ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method == http.MethodGet {
+			w.Header().Set("Content-Type", "application/json")
+			w.WriteHeader(http.StatusOK)
+			w.Write([]byte("{}"))
+			return
+		}
 		w.WriteHeader(http.StatusOK)
 	}))
 	defer ts.Close()

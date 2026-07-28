@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"sync"
 	"testing"
 )
 
@@ -90,5 +91,41 @@ func TestUploadNetworkError(t *testing.T) {
 	ue, ok := err.(*UploadError)
 	if !ok || ue.Kind != "network" {
 		t.Fatalf("网络错误分类错误: %v", err)
+	}
+}
+
+func TestExecInbox(t *testing.T) {
+	node := NodePayload{
+		Capabilities: []Capability{{ID: "power", Type: "action"}},
+		Inbox: []Command{
+			{CmdID: "c1", Action: "power", Params: map[string]interface{}{"mode": "hibernate"}, Status: "pending"},
+			{CmdID: "c2", Action: "relay1", Status: "pending"},
+			{CmdID: "c3", Action: "power", Params: map[string]interface{}{"mode": "shutdown"}, Status: "done"},
+		},
+	}
+	processed := &sync.Map{}
+	toExec := execInbox(&node, processed)
+
+	if node.Inbox[0].Status != "done" {
+		t.Fatalf("c1 应为 done，实际 %s", node.Inbox[0].Status)
+	}
+	res, ok := node.Inbox[0].Result.(map[string]interface{})
+	if !ok || res["mode"] != "hibernate" || res["ok"] != true {
+		t.Fatalf("c1 result 异常: %+v", node.Inbox[0].Result)
+	}
+	if node.Inbox[1].Status != "rejected" {
+		t.Fatalf("c2 应为 rejected，实际 %s", node.Inbox[1].Status)
+	}
+	if node.Inbox[2].Status != "done" {
+		t.Fatalf("c3 应保持 done，实际 %s", node.Inbox[2].Status)
+	}
+	if len(toExec) != 1 || toExec[0].CmdID != "c1" {
+		t.Fatalf("toExec 应仅含 c1，得到 %+v", toExec)
+	}
+
+	// 幂等：c1 已在 processed 中，不应重复进入 toExec
+	toExec2 := execInbox(&node, processed)
+	if len(toExec2) != 0 {
+		t.Fatalf("重复执行不应产生 toExec，得到 %+v", toExec2)
 	}
 }

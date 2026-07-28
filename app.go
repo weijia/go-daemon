@@ -57,6 +57,7 @@ type App struct {
 	retrigger chan struct{}
 	quit      chan struct{}
 	quitOnce  sync.Once
+	executed  sync.Map // 已执行命令的 cmd_id 集合，保证 inbox 命令幂等不重复执行
 }
 
 // NewApp 加载或生成配置，并构造 App。
@@ -113,7 +114,7 @@ func (a *App) UploadNow() error {
 	a.mu.RLock()
 	cfg := a.cfg
 	a.mu.RUnlock()
-	err := Upload(cfg, a.client)
+	err := Sync(cfg, a.client, &a.executed)
 	a.state.Set(err == nil, err)
 	return err
 }
