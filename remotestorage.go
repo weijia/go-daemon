@@ -2,16 +2,22 @@ package main
 
 import (
 	"bytes"
+	"crypto/tls"
+	"crypto/x509"
 	"encoding/json"
 	"fmt"
 	"io"
 	"log"
+	"net"
 	"net/http"
 	"os"
 	"os/exec"
 	"runtime"
+	"strings"
 	"sync"
 	"time"
+
+	"github.com/certifi/gocertifi"
 )
 
 // version 由编译期 -ldflags "-X main.version=..." 注入，默认 dev。
@@ -55,6 +61,8 @@ type NodePayload struct {
 	Hostname    string       `json:"hostname,omitempty"`
 	OS          string       `json:"os,omitempty"`
 	Version     string       `json:"version,omitempty"`
+	InternalIPs []string     `json:"internal_ips,omitempty"`
+	ExternalIP  string       `json:"external_ip,omitempty"`
 	Capabilities []Capability `json:"capabilities,omitempty"`
 	Inbox       []Command    `json:"inbox,omitempty"`
 }
@@ -72,8 +80,97 @@ func BuildPayload(cfg Config) ([]byte, error) {
 		p.Hostname = host
 		p.OS = runtime.GOOS
 		p.Version = version
+		p.InternalIPs = internalIPs()
+		p.ExternalIP = externalIP()
 	}
 	return json.Marshal(p)
+}
+
+// internalIPs 返回本机所有非回环、非链路本地、非 VPN/docker 网卡的 IPv4 地址。
+func internalIPs() []string {
+	var ips []string
+	ifaces, err := net.Interfaces()
+	if err != nil {
+		return ips
+	}
+	for _, iface := range ifaces {
+		if iface.Flags&net.FlagUp == 0 || iface.Flags&net.FlagLoopback != 0 {
+			continue
+		}
+		name := strings.ToLower(iface.Name)
+		// 排除 docker 与 VPN 相关接口
+		if strings.Contains(name, "docker") ||
+			strings.HasPrefix(name, "br-") || // docker 创建的网桥 br-xxxx
+			strings.Contains(name, "vpn") ||
+			strings.HasPrefix(name, "tun") ||
+			strings.HasPrefix(name, "tap") ||
+			strings.HasPrefix(name, "ppp") ||
+			strings.HasPrefix(name, "wg") { // wireguard
+			continue
+		}
+		addrs, err := iface.Addrs()
+		if err != nil {
+			continue
+		}
+		for _, a := range addrs {
+			ipnet, ok := a.(*net.IPNet)
+			if !ok {
+				continue
+			}
+			ip := ipnet.IP
+			if ip.IsLinkLocalUnicast() || ip.IsLinkLocalMulticast() {
+				continue
+			}
+			if v4 := ip.To4(); v4 != nil {
+				ips = append(ips, v4.String())
+			}
+		}
+	}
+	return ips
+}
+
+// safeCertPool 返回内嵌的 Mozilla CA 根证书池，使程序在缺失系统 CA 包的
+// 精简 Linux 上也能验证 HTTPS。获取失败时回退到系统证书池（可能为 nil，即 Go 默认行为）。
+var certPoolLogOnce sync.Once
+
+// safeCertPool 返回内嵌的 Mozilla CA 根证书池，使程序在缺失系统 CA 包的
+// 精简 Linux 上也能验证 HTTPS。获取失败时回退到系统证书池（可能为 nil，即 Go 默认行为）。
+func safeCertPool() *x509.CertPool {
+	if pool, err := gocertifi.CACerts(); err == nil {
+		certPoolLogOnce.Do(func() {
+			log.Printf("已加载内嵌 Mozilla CA 根证书池（共 %d 张），HTTPS 验证不再依赖系统 ca-certificates", len(pool.Subjects()))
+		})
+		return pool
+	}
+	log.Printf("内嵌 CA 加载失败，回退到系统证书池（精简 Linux 若未装 ca-certificates 将报 x509 错误）")
+	pool, _ := x509.SystemCertPool()
+	return pool
+}
+
+// newSafeClient 返回信任内嵌 CA 的 HTTP 客户端（超时由 timeout 指定）。
+func newSafeClient(timeout time.Duration) *http.Client {
+	return &http.Client{
+		Timeout: timeout,
+		Transport: &http.Transport{
+			TLSClientConfig: &tls.Config{RootCAs: safeCertPool()},
+		},
+	}
+}
+
+// externalIP 通过外部服务查询公网 IP；失败（无外网/被墙）时返回空串。
+func externalIP() string {
+	client := newSafeClient(3 * time.Second)
+	resp, err := client.Get("https://api.ipify.org?format=text")
+	if err != nil {
+		return ""
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		return ""
+	}
+	buf := make([]byte, 64)
+	n, _ := resp.Body.Read(buf)
+	return strings.TrimSpace(string(buf[:n]))
 }
 
 // localCapabilities 返回本节点对外声明的能力；当前仅 Windows 暴露电源控制（power）。
@@ -94,7 +191,7 @@ func localCapabilities() []Capability {
 // Upload 将本节点状态 PUT 到 RemoteStorage（整文件覆盖，仅用于测试/简单注册，生产路径见 Sync）。
 func Upload(cfg Config, client *http.Client) error {
 	if client == nil {
-		client = http.DefaultClient
+		client = newSafeClient(10 * time.Second)
 	}
 	target := cfg.ResolveURL()
 	if target == "" {
@@ -111,7 +208,7 @@ func Upload(cfg Config, client *http.Client) error {
 // 遵循"读取-合并-写回"原则，不整文件覆盖，避免清掉控制端写入的 inbox。
 func Sync(cfg Config, client *http.Client, processed *sync.Map) error {
 	if client == nil {
-		client = http.DefaultClient
+		client = newSafeClient(10 * time.Second)
 	}
 	target := cfg.ResolveURL()
 	if target == "" {
@@ -138,6 +235,8 @@ func Sync(cfg Config, client *http.Client, processed *sync.Map) error {
 		merged.Hostname = host
 		merged.OS = runtime.GOOS
 		merged.Version = version
+		merged.InternalIPs = internalIPs()
+		merged.ExternalIP = externalIP()
 	}
 	merged.Capabilities = localCapabilities()
 

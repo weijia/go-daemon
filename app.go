@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"errors"
 	"log"
 	"net/http"
 	"sync"
@@ -74,7 +75,7 @@ func NewApp(cfgPath string) (*App, error) {
 	app := &App{
 		cfgPath:   cfgPath,
 		cfg:       cfg,
-		client:    &http.Client{Timeout: 10 * time.Second},
+		client:    newSafeClient(10 * time.Second),
 		retrigger: make(chan struct{}, 1),
 		quit:      make(chan struct{}),
 	}
@@ -116,6 +117,9 @@ func (a *App) UploadNow() error {
 	a.mu.RUnlock()
 	err := Sync(cfg, a.client, &a.executed)
 	a.state.Set(err == nil, err)
+	if err != nil {
+		log.Printf("上报失败: %v", err)
+	}
 	return err
 }
 
@@ -148,9 +152,9 @@ func (a *App) ApplyConfig(newCfg Config) error {
 	return nil
 }
 
-// reportLoop 启动即上报一次，之后按配置间隔循环上报。
+// reportLoop 启动即上报一次（网络未通则等待），之后按配置间隔循环上报。
 func (a *App) reportLoop() {
-	a.UploadNow()
+	a.uploadUntilOK()
 	for {
 		timer := time.NewTimer(a.interval())
 		select {
@@ -161,9 +165,46 @@ func (a *App) reportLoop() {
 			timer.Stop()
 			continue
 		case <-timer.C:
-			a.UploadNow()
+			a.uploadUntilOK()
 		}
 	}
+}
+
+// uploadUntilOK 尝试上报；若因网络未连通失败，则持续退避重试，直到上报成功
+// 或收到退出信号。非网络错误（auth/server/invalid）立即返回，不再重试。
+// 这样无论是开机/重启瞬间网络尚未就绪，还是运行中网络抖动，都不会丢失上报，
+// 网络一恢复即补报。
+func (a *App) uploadUntilOK() {
+	backoff := 2 * time.Second
+	const maxBackoff = 60 * time.Second
+	for {
+		err := a.UploadNow()
+		if err == nil {
+			return
+		}
+		var ue *UploadError
+		if !errors.As(err, &ue) || ue.Kind != "network" {
+			return // 非网络错误无需重试
+		}
+		select {
+		case <-a.quit:
+			return
+		case <-time.After(backoff):
+			log.Printf("网络未连通，%v 后重试上报: %v", backoff, err)
+			backoff *= 2
+			if backoff > maxBackoff {
+				backoff = maxBackoff
+			}
+		}
+	}
+}
+
+// setListen 运行期设置 HTTP 监听地址（不持久化），应在 Start 前调用，
+// 以避免与 listenHTTP 的启动竞态。用于命令行 -http 参数临时开放外部访问。
+func (a *App) setListen(addr string) {
+	a.mu.Lock()
+	a.cfg.HTTP.Listen = addr
+	a.mu.Unlock()
 }
 
 // Start 启动上报循环与本地 HTTP 服务（均为后台 goroutine）。

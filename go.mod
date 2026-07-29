@@ -3,6 +3,7 @@ module go-daemon
 go 1.21
 
 require (
+	github.com/certifi/gocertifi v0.0.0-20210507211836-431795d63e8d
 	github.com/getlantern/systray v1.2.2
 	golang.org/x/sys v0.1.0
 )

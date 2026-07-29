@@ -15,3 +15,4 @@ config.json
 .DS_Store
 Thumbs.db
 *.out
+go-daemon-linux-armhf
