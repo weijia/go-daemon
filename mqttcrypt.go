@@ -4,6 +4,7 @@ import (
 	"crypto/aes"
 	"crypto/cipher"
 	"crypto/md5"
+	"crypto/rand"
 	"encoding/base64"
 	"errors"
 )
@@ -69,4 +70,32 @@ func pkcs7Unpad(data []byte) ([]byte, error) {
 		}
 	}
 	return data[:n-pad], nil
+}
+
+// encryptAES 生成与 decryptAES 兼容的 CryptoJS/OpenSSL 格式密文。
+// 随机生成 8 字节 salt，EVP_BytesToKey(MD5) 派生 key+iv，AES-256-CBC 加密，
+// 输出 base64("Salted__" + salt + ciphertext)。控制端可用相同 secret 解密。
+func encryptAES(secret string, plain []byte) (string, error) {
+	salt := make([]byte, 8)
+	if _, err := rand.Read(salt); err != nil {
+		return "", err
+	}
+	key, iv := evpBytesToKey(secret, salt, 32, 16)
+	block, err := aes.NewCipher(key)
+	if err != nil {
+		return "", err
+	}
+	pad := aes.BlockSize - len(plain)%aes.BlockSize
+	padded := make([]byte, len(plain)+pad)
+	copy(padded, plain)
+	for i := len(plain); i < len(padded); i++ {
+		padded[i] = byte(pad)
+	}
+	ct := make([]byte, len(padded))
+	cipher.NewCBCEncrypter(block, iv).CryptBlocks(ct, padded)
+	buf := make([]byte, 0, len(ct)+16)
+	buf = append(buf, []byte("Salted__")...)
+	buf = append(buf, salt...)
+	buf = append(buf, ct...)
+	return base64.StdEncoding.EncodeToString(buf), nil
 }
