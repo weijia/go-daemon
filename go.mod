@@ -1,11 +1,12 @@
 module go-daemon
 
-go 1.21
+go 1.24.0
 
 require (
 	github.com/certifi/gocertifi v0.0.0-20210507211836-431795d63e8d
+	github.com/eclipse/paho.mqtt.golang v1.5.1
 	github.com/getlantern/systray v1.2.2
-	golang.org/x/sys v0.1.0
+	golang.org/x/sys v0.36.0
 )
 
 require (
@@ -16,5 +17,8 @@ require (
 	github.com/getlantern/hidden v0.0.0-20190325191715-f02dbb02be55 // indirect
 	github.com/getlantern/ops v0.0.0-20190325191751-d70cb0d6f85f // indirect
 	github.com/go-stack/stack v1.8.0 // indirect
+	github.com/gorilla/websocket v1.5.3 // indirect
 	github.com/oxtoacart/bpool v0.0.0-20190530202638-03653db5a59c // indirect
+	golang.org/x/net v0.44.0 // indirect
+	golang.org/x/sync v0.17.0 // indirect
 )

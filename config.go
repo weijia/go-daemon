@@ -31,6 +31,17 @@ type HTTPConfig struct {
 	Listen string `json:"listen"` // 默认 127.0.0.1:9801
 }
 
+// MQTTConfig 描述 MQTT 远程命令通道的配置。收到加密消息解密后，其中的命令会在本地 shell 执行。
+type MQTTConfig struct {
+	Enabled  bool   `json:"enabled"`  // 是否启用 MQTT 远程命令
+	Broker   string `json:"broker"`   // Broker 地址，如 tcp://broker.emqx.io:1883 或 ssl://host:8883
+	Topic    string `json:"topic"`    // 订阅主题
+	Username string `json:"username"` // Broker 用户名（可选）
+	Password string `json:"password"` // Broker 密码（可选）
+	Secret   string `json:"secret"`   // AES 解密密钥（对应发送端的 password）
+	ClientID string `json:"client_id"` // 自定义 clientId（可选，留空则按 UUID 生成）
+}
+
 // Config 是程序完整配置，持久化于同目录 config.json。
 type Config struct {
 	UUID          string              `json:"uuid"`
@@ -39,6 +50,7 @@ type Config struct {
 	RemoteStorage RemoteStorageConfig `json:"remotestorage"`
 	Report        ReportConfig        `json:"report"`
 	HTTP          HTTPConfig          `json:"http"`
+	MQTT          MQTTConfig          `json:"mqtt"`
 }
 
 // generateUUID 使用 crypto/rand 生成 UUID v4。
@@ -72,6 +84,7 @@ func defaultConfig() Config {
 		},
 		Report: ReportConfig{IntervalMinutes: 15, ExtraInfo: true},
 		HTTP:   HTTPConfig{Listen: "127.0.0.1:9801"},
+		MQTT:   MQTTConfig{Enabled: false, Topic: ""},
 	}
 }
 

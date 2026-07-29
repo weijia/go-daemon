@@ -104,6 +104,31 @@ const configPageHTML = `<!DOCTYPE html>
       <div class="hint">修改监听地址保存后会自动重启本地服务。</div>
     </div>
 
+    <div class="card">
+      <h2>MQTT 远程命令</h2>
+      <label class="checkbox"><input type="checkbox" id="mqtt_enabled"> 启用 MQTT（收到加密消息后在本地 shell 执行其中的命令）</label>
+      <div class="hint">消息由发送端用 AES 加密（CryptoJS 兼容），本端解密后取 <code>msg</code> 字段（或整段明文）作为命令执行。仅启用后才会连接。</div>
+      <label>Broker 地址</label>
+      <input type="text" id="mqtt_broker" placeholder="tcp://broker.emqx.io:1883">
+      <label>订阅主题 Topic</label>
+      <input type="text" id="mqtt_topic" placeholder="ufsd/cmd">
+      <div class="row">
+        <div>
+          <label>Broker 用户名（可选）</label>
+          <input type="text" id="mqtt_username" placeholder="用户名">
+        </div>
+        <div>
+          <label>Broker 密码（可选）</label>
+          <input type="password" id="mqtt_password" placeholder="Broker 密码">
+        </div>
+      </div>
+      <label>AES 解密密钥（Secret）</label>
+      <input type="password" id="mqtt_secret" placeholder="与发送端 password 一致">
+      <div class="hint">解密密钥，对应发送端 CryptoJS.AES.encrypt(text, password) 中的 password。</div>
+      <label>ClientID（可选）</label>
+      <input type="text" id="mqtt_clientid" placeholder="留空则按 UUID 自动生成">
+    </div>
+
     <div class="actions">
       <button type="submit" class="btn-primary">保存并应用</button>
       <button type="button" class="btn-ghost" id="updateBtn">立即上报</button>
@@ -133,6 +158,13 @@ function fill(c){
   $('report_interval').value=c.report?.interval_minutes||'';
   $('report_extra').checked=!!c.report?.extra_info;
   $('http_listen').value=c.http?.listen||'';
+  $('mqtt_enabled').checked=!!c.mqtt?.enabled;
+  $('mqtt_broker').value=c.mqtt?.broker||'';
+  $('mqtt_topic').value=c.mqtt?.topic||'';
+  $('mqtt_username').value=c.mqtt?.username||'';
+  $('mqtt_password').value=c.mqtt?.password||'';
+  $('mqtt_secret').value=c.mqtt?.secret||'';
+  $('mqtt_clientid').value=c.mqtt?.client_id||'';
   refreshResolved();
 }
 function collect(){
@@ -144,7 +176,16 @@ function collect(){
       path_template:$('rs_path').value
     },
     report:{ interval_minutes:parseInt($('report_interval').value,10)||0, extra_info:$('report_extra').checked },
-    http:{ listen:$('http_listen').value }
+    http:{ listen:$('http_listen').value },
+    mqtt:{
+      enabled:$('mqtt_enabled').checked,
+      broker:$('mqtt_broker').value,
+      topic:$('mqtt_topic').value,
+      username:$('mqtt_username').value,
+      password:$('mqtt_password').value,
+      secret:$('mqtt_secret').value,
+      client_id:$('mqtt_clientid').value
+    }
   };
 }
 function refreshResolved(){

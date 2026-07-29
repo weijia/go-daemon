@@ -7,6 +7,8 @@ import (
 	"net/http"
 	"sync"
 	"time"
+
+	mqtt "github.com/eclipse/paho.mqtt.golang"
 )
 
 // ReportResult 是 /api/status 返回的精简上报状态。
@@ -59,6 +61,9 @@ type App struct {
 	quit      chan struct{}
 	quitOnce  sync.Once
 	executed  sync.Map // 已执行命令的 cmd_id 集合，保证 inbox 命令幂等不重复执行
+
+	mqttMu  sync.Mutex
+	mqttCli mqtt.Client // MQTT 远程命令通道连接（nil 表示未连接）
 }
 
 // NewApp 加载或生成配置，并构造 App。
@@ -149,6 +154,9 @@ func (a *App) ApplyConfig(newCfg Config) error {
 	if newCfg.HTTP.Listen != oldListen {
 		a.restartHTTP()
 	}
+
+	// 根据最新配置（重）连接 MQTT 远程命令通道（异步，避免阻塞保存响应）
+	go a.syncMQTT()
 	return nil
 }
 
@@ -207,10 +215,11 @@ func (a *App) setListen(addr string) {
 	a.mu.Unlock()
 }
 
-// Start 启动上报循环与本地 HTTP 服务（均为后台 goroutine）。
+// Start 启动上报循环、本地 HTTP 服务，并按配置连接 MQTT 远程命令通道。
 func (a *App) Start() {
 	go a.reportLoop()
 	go a.listenHTTP()
+	go a.syncMQTT()
 }
 
 // listenHTTP 在配置地址上启动 HTTP 服务。
@@ -245,10 +254,16 @@ func (a *App) restartHTTP() {
 	go a.listenHTTP()
 }
 
-// Quit 释放资源：关闭上报循环与 HTTP 服务。
+// Quit 释放资源：关闭上报循环、MQTT 通道与 HTTP 服务。
 func (a *App) Quit() {
 	a.quitOnce.Do(func() {
 		close(a.quit)
+		a.mqttMu.Lock()
+		if a.mqttCli != nil {
+			a.mqttCli.Disconnect(250)
+			a.mqttCli = nil
+		}
+		a.mqttMu.Unlock()
 		a.httpMu.Lock()
 		srv := a.httpSrv
 		a.httpMu.Unlock()

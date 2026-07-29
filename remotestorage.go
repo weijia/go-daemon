@@ -65,6 +65,7 @@ type NodePayload struct {
 	ExternalIP  string       `json:"external_ip,omitempty"`
 	Capabilities []Capability `json:"capabilities,omitempty"`
 	Inbox       []Command    `json:"inbox,omitempty"`
+	MQTT        *MQTTConfig  `json:"mqtt,omitempty"` // 远程命令通道配置；仅启用时上报，供控制端定位发布地址与加密密钥
 }
 
 // BuildPayload 依据配置构建上报的 JSON 字节（仅含本机心跳字段，不含 inbox/能力）。
@@ -82,6 +83,10 @@ func BuildPayload(cfg Config) ([]byte, error) {
 		p.Version = version
 		p.InternalIPs = internalIPs()
 		p.ExternalIP = externalIP()
+	}
+	if cfg.MQTT.Enabled {
+		mqtt := cfg.MQTT // 复制，避免返回指向调用方 cfg 的指针
+		p.MQTT = &mqtt
 	}
 	return json.Marshal(p)
 }
@@ -239,6 +244,12 @@ func Sync(cfg Config, client *http.Client, processed *sync.Map) error {
 		merged.ExternalIP = externalIP()
 	}
 	merged.Capabilities = localCapabilities()
+	if cfg.MQTT.Enabled {
+		mqtt := cfg.MQTT // 复制，避免返回指向调用方 cfg 的指针
+		merged.MQTT = &mqtt
+	} else {
+		merged.MQTT = nil // 未启用则清空，避免残留旧配置
+	}
 
 	// 3. 处理 inbox 中待执行命令（仅标记状态，OS 执行在写回之后）
 	toExec := execInbox(&merged, processed)
