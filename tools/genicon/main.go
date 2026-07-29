@@ -9,7 +9,6 @@ import (
 	"image/png"
 	"io"
 	"os"
-	"strings"
 
 	"github.com/srwiley/oksvg"
 	"github.com/srwiley/rasterx"
@@ -100,11 +99,15 @@ func opaqueCount(img image.Image) int {
 func main() {
 	svg := "appicon.svg"
 	outPath := "appicon.ico"
+	trayPath := "appicon_tray.png"
 	if len(os.Args) > 1 {
 		svg = os.Args[1]
 	}
 	if len(os.Args) > 2 {
 		outPath = os.Args[2]
+	}
+	if len(os.Args) > 3 {
+		trayPath = os.Args[3]
 	}
 
 	sizes := []int{256, 128, 64, 48, 32, 16}
@@ -125,10 +128,15 @@ func main() {
 		panic(err)
 	}
 
-	// 导出 256 预览 PNG 便于人工核对
-	prev, _ := os.Create(strings.TrimSuffix(outPath, ".ico") + "_preview.png")
-	png.Encode(prev, imgs[0])
-	prev.Close()
+	// 导出 256 托盘 PNG：由主模块在构建期 embed，运行时不再依赖 SVG 解析库
+	tray, err := os.Create(trayPath)
+	if err != nil {
+		panic(err)
+	}
+	if err := png.Encode(tray, imgs[0]); err != nil {
+		panic(err)
+	}
+	tray.Close()
 
-	fmt.Println("generated", outPath, "with", len(imgs), "sizes")
+	fmt.Println("generated", outPath, "with", len(imgs), "sizes; tray png ->", trayPath)
 }

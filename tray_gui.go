@@ -1,22 +1,20 @@
+//go:build !headless
+
 package main
 
 import (
 	"bytes"
 	_ "embed"
 	"encoding/binary"
-	"image"
-	"image/png"
 	"log"
 	"os/exec"
 	"runtime"
 
 	"github.com/getlantern/systray"
-	"github.com/srwiley/oksvg"
-	"github.com/srwiley/rasterx"
 )
 
-//go:embed appicon.svg
-var appIconSVG []byte
+//go:embed appicon_tray.png
+var appIconPNG []byte
 
 // runTray 启动系统托盘（阻塞直到退出）。
 func runTray(app *App) {
@@ -78,27 +76,14 @@ func openBrowser(url string) {
 	_ = exec.Command(cmd, args...).Start()
 }
 
-// makeIcon 从内嵌的 SVG 源渲染托盘图标：渲染为 256x256 PNG，再包成 ICO
-// 容器（Windows 的 systray 需要 ICO 格式；Linux/macOS 也能识别）。
+// makeIcon 将构建期内嵌的托盘 PNG（由 tools/genicon 从 appicon.svg 预渲染）包成 ICO
+// 容器。Windows 的 systray 需要 ICO 格式；运行时不再加载 SVG 解析库，减小常驻内存。
 func makeIcon() []byte {
-	const size = 256
-	icon, err := oksvg.ReadIconStream(bytes.NewReader(appIconSVG))
-	if err != nil {
-		log.Printf("解析 SVG 图标失败，使用空白托盘图标: %v", err)
+	if len(appIconPNG) == 0 {
+		log.Printf("内嵌托盘 PNG 为空，使用空白托盘图标")
 		return nil
 	}
-	icon.SetTarget(0, 0, size, size)
-	rgba := image.NewRGBA(image.Rect(0, 0, size, size))
-	scanner := rasterx.NewScannerGV(size, size, rgba, rgba.Bounds())
-	dasher := rasterx.NewDasher(size, size, scanner)
-	icon.Draw(dasher, 1)
-
-	var pngBuf bytes.Buffer
-	if err := png.Encode(&pngBuf, rgba); err != nil {
-		log.Printf("编码图标 PNG 失败: %v", err)
-		return nil
-	}
-	return pngToICO(pngBuf.Bytes())
+	return pngToICO(appIconPNG)
 }
 
 // pngToICO 将 PNG 字节包成单帧 ICO 容器（reserved/type/count + ICONDIRENTRY + PNG 数据）。
