@@ -5,6 +5,8 @@ import (
 	"path/filepath"
 	"regexp"
 	"testing"
+
+	"go-daemon/shared"
 )
 
 func TestGenerateUUID(t *testing.T) {
@@ -20,20 +22,12 @@ func TestGenerateUUID(t *testing.T) {
 }
 
 func TestResolveURL(t *testing.T) {
-	c := Config{
-		UUID: "abc",
-		RemoteStorage: RemoteStorageConfig{
-			Server:       "https://example.com/",
-			User:         "me",
-			PathTemplate: "/storage/{user}/ufs-nodes/{uuid}.json",
-		},
-	}
-	if got, want := c.ResolveURL(), "https://example.com/storage/me/ufs-nodes/abc.json"; got != want {
+	c := shared.RemoteStorageConfig{Server: "https://example.com/", User: "me", PathTemplate: "/storage/{user}/ufs-nodes/{uuid}.json"}
+	if got, want := c.ResolveURL("abc"), "https://example.com/storage/me/ufs-nodes/abc.json"; got != want {
 		t.Fatalf("ResolveURL = %q, want %q", got, want)
 	}
-
-	c2 := Config{UUID: "x", RemoteStorage: RemoteStorageConfig{Server: "https://s.com", PathTemplate: ""}}
-	if got := c2.ResolveURL(); got != "https://s.com/ufs-nodes/x.json" {
+	c2 := shared.RemoteStorageConfig{Server: "https://s.com", PathTemplate: ""}
+	if got := c2.ResolveURL("x"); got != "https://s.com/ufs-nodes/x.json" {
 		t.Fatalf("默认模板 ResolveURL = %q", got)
 	}
 }
@@ -62,10 +56,12 @@ func TestEnsureConfigCreatesDefault(t *testing.T) {
 	if err != nil || !created {
 		t.Fatalf("err=%v created=%v", err, created)
 	}
-	if cfg.UUID == "" || cfg.HTTP.Listen == "" || cfg.Report.IntervalMinutes <= 0 {
+	if cfg.UUID == "" || cfg.HTTP.Listen == "" {
 		t.Fatalf("默认值不完整: %+v", cfg)
 	}
-	// 首次生成的配置需落盘后，再次加载才应视为已存在
+	if _, ok := cfg.Plugins["reporter"]; !ok {
+		t.Fatal("默认配置应含 reporter 桶")
+	}
 	if err := SaveConfig(p, cfg); err != nil {
 		t.Fatal(err)
 	}
@@ -79,14 +75,14 @@ func TestValidate(t *testing.T) {
 	if err := c.Validate(); err != nil {
 		t.Fatalf("默认配置应合法: %v", err)
 	}
-	c.RemoteStorage.Server = ""
-	if err := c.Validate(); err == nil {
-		t.Fatal("空的 server 应校验失败")
+	c.UUID = ""
+	if c.Validate() == nil {
+		t.Fatal("空 uuid 应校验失败")
 	}
-	c = defaultConfig()
-	c.Report.IntervalMinutes = 0
-	if err := c.Validate(); err == nil {
-		t.Fatal("间隔为 0 应校验失败")
+	c2 := defaultConfig()
+	c2.Plugins["reporter"] = json.RawMessage("not-json")
+	if c2.Validate() == nil {
+		t.Fatal("非法 reporter 桶应校验失败")
 	}
 }
 
@@ -95,7 +91,7 @@ func TestConfigJSONFields(t *testing.T) {
 	b, _ := json.Marshal(c)
 	var m map[string]interface{}
 	_ = json.Unmarshal(b, &m)
-	for _, k := range []string{"uuid", "name", "remotestorage", "report", "http"} {
+	for _, k := range []string{"uuid", "name", "http", "plugins"} {
 		if _, ok := m[k]; !ok {
 			t.Fatalf("序列化缺少字段 %q", k)
 		}

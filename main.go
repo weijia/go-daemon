@@ -7,7 +7,9 @@ import (
 	"path/filepath"
 )
 
-// configPath 返回与可执行文件同目录的 config.json 路径。
+// version 由编译期 -ldflags "-X main.version=..." 注入，默认 dev。
+var version = "dev"
+
 func configPath() string {
 	exe, err := os.Executable()
 	if err != nil {
@@ -17,7 +19,7 @@ func configPath() string {
 }
 
 func main() {
-	httpAddr := flag.String("http", "", "覆盖 HTTP 监听地址，例如 0.0.0.0:9801 以允许外部访问（仅本进程生效，不写盘）")
+	httpAddr := flag.String("http", "", "覆盖 HTTP 监听地址，例如 0.0.0.0:9801（仅本进程生效，不写盘）")
 	flag.Parse()
 
 	path := configPath()

@@ -1,6 +1,7 @@
 package main
 
-// configPageHTML 是内置的配置页（纯原生 HTML/CSS/JS，内联、离线可用，浏览器按需加载，几乎不占资源）。
+// configPageHTML 是内置的配置页（纯原生 HTML/CSS/JS，内联、离线可用）。
+// 基础段（本节点/本地服务）由宿主硬编码；插件配置段按 /api/config 返回的 schema 动态渲染。
 const configPageHTML = `<!DOCTYPE html>
 <html lang="zh-CN">
 <head>
@@ -27,13 +28,13 @@ const configPageHTML = `<!DOCTYPE html>
   .card h2{margin:0 0 14px;font-size:15px;font-weight:600;color:var(--primary);display:flex;align-items:center;gap:8px}
   .card h2::before{content:"";width:4px;height:16px;background:var(--primary);border-radius:2px;display:inline-block}
   label{display:block;font-size:13px;color:var(--muted);margin:12px 0 6px}
-  input[type=text],input[type=number],input[type=password]{width:100%;padding:10px 12px;border:1px solid #E5E7EB;border-radius:10px;
+  input[type=text],input[type=number],input[type=password],select{width:100%;padding:10px 12px;border:1px solid #E5E7EB;border-radius:10px;
     font-size:14px;color:var(--text);transition:.18s;background:#FCFCFD}
-  input:focus{outline:none;border-color:var(--primary);box-shadow:0 0 0 3px rgba(37,99,235,.15)}
+  input:focus,select:focus{outline:none;border-color:var(--primary);box-shadow:0 0 0 3px rgba(37,99,235,.15)}
   input:disabled{background:#F3F4F6;color:#9CA3AF}
-  .row{display:flex;gap:12px}.row>div{flex:1}
   .checkbox{display:flex;align-items:center;gap:8px;margin-top:14px;font-size:14px;color:var(--text)}
   .checkbox input{width:16px;height:16px;accent-color:var(--primary)}
+  .row{display:flex;gap:12px}.row>div{flex:1}
   .actions{display:flex;gap:12px;margin-top:22px;flex-wrap:wrap}
   button{cursor:pointer;border:none;border-radius:11px;padding:12px 20px;font-size:14px;font-weight:600;transition:.18s;font-family:inherit}
   .btn-primary{background:linear-gradient(135deg,var(--primary),var(--primary-d));color:#fff;box-shadow:0 8px 18px rgba(37,99,235,.28)}
@@ -52,7 +53,7 @@ const configPageHTML = `<!DOCTYPE html>
   <header>
     <div>
       <h1>UFS Node</h1>
-      <p>RemoteStorage 上报代理 · 本地配置</p>
+      <p>插件化上报代理 · 本地配置</p>
     </div>
     <div id="badge" class="badge">加载中…</div>
   </header>
@@ -69,65 +70,13 @@ const configPageHTML = `<!DOCTYPE html>
     </div>
 
     <div class="card">
-      <h2>RemoteStorage 服务器</h2>
-      <label>服务器地址 Server（存储根，含用户名路径）</label>
-      <input type="text" id="rs_server" placeholder="https://storage.5apps.com/weijia">
-      <div class="hint">例如 5apps 为 https://storage.5apps.com/&lt;用户名&gt;；最终 PUT 地址 = 该地址 + 路径模板。</div>
-      <div class="row">
-        <div>
-          <label>用户 User</label>
-          <input type="text" id="rs_user" placeholder="me">
-        </div>
-        <div>
-          <label>Scope</label>
-          <input type="text" id="rs_scope" placeholder="/ufs-nodes/">
-        </div>
-      </div>
-      <label>Bearer Token</label>
-      <input type="password" id="rs_token" placeholder="鉴权令牌">
-      <label>路径模板 PathTemplate（支持 {user} {uuid}）</label>
-      <input type="text" id="rs_path" placeholder="/ufs-nodes/{uuid}.json">
-      <div class="hint">实际 PUT 地址为：<span id="resolved"></span></div>
-    </div>
-
-    <div class="card">
-      <h2>上报设置</h2>
-      <label>上报间隔（分钟）</label>
-      <input type="number" id="report_interval" min="1" placeholder="15">
-      <label class="checkbox"><input type="checkbox" id="report_extra"> 附带本机基础信息（hostname / 操作系统 / 版本）</label>
-    </div>
-
-    <div class="card">
       <h2>本地服务</h2>
       <label>HTTP 监听地址（仅本机）</label>
       <input type="text" id="http_listen" placeholder="127.0.0.1:9801">
       <div class="hint">修改监听地址保存后会自动重启本地服务。</div>
     </div>
 
-    <div class="card">
-      <h2>MQTT 远程命令</h2>
-      <label class="checkbox"><input type="checkbox" id="mqtt_enabled"> 启用 MQTT（收到加密消息后在本地 shell 执行其中的命令）</label>
-      <div class="hint">消息由发送端用 AES 加密（CryptoJS 兼容），本端解密后取 <code>msg</code> 字段（或整段明文）作为命令执行。仅启用后才会连接。</div>
-      <label>Broker 地址</label>
-      <input type="text" id="mqtt_broker" placeholder="tcp://broker.emqx.io:1883">
-      <label>订阅主题 Topic</label>
-      <input type="text" id="mqtt_topic" placeholder="ufsd/cmd">
-      <div class="row">
-        <div>
-          <label>Broker 用户名（可选）</label>
-          <input type="text" id="mqtt_username" placeholder="用户名">
-        </div>
-        <div>
-          <label>Broker 密码（可选）</label>
-          <input type="password" id="mqtt_password" placeholder="Broker 密码">
-        </div>
-      </div>
-      <label>AES 解密密钥（Secret）</label>
-      <input type="password" id="mqtt_secret" placeholder="与发送端 password 一致">
-      <div class="hint">解密密钥，对应发送端 CryptoJS.AES.encrypt(text, password) 中的 password。</div>
-      <label>ClientID（可选）</label>
-      <input type="text" id="mqtt_clientid" placeholder="留空则按 UUID 自动生成">
-    </div>
+    <div id="pluginWrap"></div>
 
     <div class="actions">
       <button type="submit" class="btn-primary">保存并应用</button>
@@ -141,95 +90,104 @@ const configPageHTML = `<!DOCTYPE html>
 <div class="toast" id="toast"></div>
 
 <script>
-const $ = id => document.getElementById(id);
+var $ = function(id){ return document.getElementById(id); };
+var schemas = {};
 function toast(msg){
-  const t=$('toast'); t.textContent=msg; t.classList.add('show');
-  clearTimeout(t._t); t._t=setTimeout(()=>t.classList.remove('show'),2600);
+  var t=$('toast'); t.textContent=msg; t.classList.add('show');
+  clearTimeout(t._t); t._t=setTimeout(function(){ t.classList.remove('show'); },2600);
 }
-function fill(c){
-  $('uuid').value=c.uuid||'';
-  $('name').value=c.name||'';
-  $('autostart').checked=!!c.autostart;
-  $('rs_server').value=c.remotestorage?.server||'';
-  $('rs_user').value=c.remotestorage?.user||'';
-  $('rs_scope').value=c.remotestorage?.scope||'';
-  $('rs_token').value=c.remotestorage?.token||'';
-  $('rs_path').value=c.remotestorage?.path_template||'';
-  $('report_interval').value=c.report?.interval_minutes||'';
-  $('report_extra').checked=!!c.report?.extra_info;
-  $('http_listen').value=c.http?.listen||'';
-  $('mqtt_enabled').checked=!!c.mqtt?.enabled;
-  $('mqtt_broker').value=c.mqtt?.broker||'';
-  $('mqtt_topic').value=c.mqtt?.topic||'';
-  $('mqtt_username').value=c.mqtt?.username||'';
-  $('mqtt_password').value=c.mqtt?.password||'';
-  $('mqtt_secret').value=c.mqtt?.secret||'';
-  $('mqtt_clientid').value=c.mqtt?.client_id||'';
-  refreshResolved();
+function getNested(o, path){
+  var parts = path.split('.'); var cur = o;
+  for (var i=0;i<parts.length;i++){ if(cur==null) return ''; cur = cur[parts[i]]; }
+  return cur;
 }
-function collect(){
-  return {
-    uuid:$('uuid').value, name:$('name').value, autostart:$('autostart').checked,
-    remotestorage:{
-      server:$('rs_server').value, user:$('rs_user').value,
-      scope:$('rs_scope').value, token:$('rs_token').value,
-      path_template:$('rs_path').value
-    },
-    report:{ interval_minutes:parseInt($('report_interval').value,10)||0, extra_info:$('report_extra').checked },
-    http:{ listen:$('http_listen').value },
-    mqtt:{
-      enabled:$('mqtt_enabled').checked,
-      broker:$('mqtt_broker').value,
-      topic:$('mqtt_topic').value,
-      username:$('mqtt_username').value,
-      password:$('mqtt_password').value,
-      secret:$('mqtt_secret').value,
-      client_id:$('mqtt_clientid').value
-    }
-  };
+function setNested(o, path, val){
+  var parts = path.split('.'); var cur = o;
+  for (var i=0;i<parts.length-1;i++){ var k=parts[i]; if(typeof cur[k]!=='object'||cur[k]==null) cur[k]={}; cur=cur[k]; }
+  cur[parts[parts.length-1]] = val;
 }
-function refreshResolved(){
-  const s=$('rs_server').value.replace(/\/+$/,'');
-  const p=($('rs_path').value||'/ufs-nodes/{uuid}.json').replace(/\{user\}/g,$('rs_user').value).replace(/\{uuid\}/g,$('uuid').value);
-  $('resolved').textContent=s+p;
+function renderPlugins(sc, config){
+  var wrap = $('pluginWrap'); wrap.innerHTML='';
+  Object.keys(sc).forEach(function(name){
+    var s = sc[name];
+    var card = document.createElement('div'); card.className='card';
+    var h = document.createElement('h2'); h.textContent = s.Title; card.appendChild(h);
+    var bucket = (config.plugins && config.plugins[name]) ? config.plugins[name] : {};
+    (s.Fields||[]).forEach(function(f){ card.appendChild(renderField(name, f, bucket)); });
+    wrap.appendChild(card);
+  });
 }
-['rs_server','rs_user','rs_path','uuid'].forEach(id=>$(id).addEventListener('input',refreshResolved));
-
-async function load(){
-  try{
-    const [cfg, st] = await Promise.all([
-      fetch('/api/config').then(r=>r.json()),
-      fetch('/api/status').then(r=>r.json())
-    ]);
-    fill(cfg);
+function renderField(name, f, bucket){
+  var wrap = document.createElement('div');
+  var label = document.createElement('label'); label.textContent = f.Label; wrap.appendChild(label);
+  var id = 'f_'+name+'_'+f.Key;
+  var el;
+  if(f.Type==='bool'){ el=document.createElement('input'); el.type='checkbox'; el.checked=!!getNested(bucket,f.Key); }
+  else if(f.Type==='number'){ el=document.createElement('input'); el.type='number'; var v=getNested(bucket,f.Key); el.value=(v==null?'':v); }
+  else if(f.Type==='select'){
+    el=document.createElement('select');
+    (f.Options||[]).forEach(function(o){ var op=document.createElement('option'); op.value=o; op.textContent=o; if(getNested(bucket,f.Key)===o) op.selected=true; el.appendChild(op); });
+  } else { el=document.createElement('input'); el.type=(f.Type==='password'?'password':'text'); var vv=getNested(bucket,f.Key); el.value=(vv==null?'':vv); }
+  el.id = id;
+  wrap.appendChild(el);
+  if(f.Hint){ var hint=document.createElement('div'); hint.className='hint'; hint.textContent=f.Hint; wrap.appendChild(hint); }
+  return wrap;
+}
+function collectPlugins(sc){
+  var plugins = {};
+  Object.keys(sc).forEach(function(name){
+    var s = sc[name]; var bucket = {};
+    (s.Fields||[]).forEach(function(f){
+      var el = document.getElementById('f_'+name+'_'+f.Key); if(!el) return;
+      if(f.Type==='bool') setNested(bucket, f.Key, el.checked);
+      else if(f.Type==='number') setNested(bucket, f.Key, parseInt(el.value,10)||0);
+      else setNested(bucket, f.Key, el.value);
+    });
+    plugins[name] = bucket;
+  });
+  return plugins;
+}
+function load(){
+  fetch('/api/config').then(function(r){ return r.json(); }).then(function(d){
+    var cfg = d.config||{}; schemas = d.schemas||{};
+    $('uuid').value = cfg.uuid||'';
+    $('name').value = cfg.name||'';
+    $('autostart').checked = !!cfg.autostart;
+    $('http_listen').value = (cfg.http?cfg.http.listen:'');
+    renderPlugins(schemas, cfg);
+    loadStatus();
+  }).catch(function(e){ toast('加载失败: '+e.message); });
+}
+function loadStatus(){
+  fetch('/api/status').then(function(r){ return r.json(); }).then(function(st){
     updateBadge(st.status);
-  }catch(e){ toast('加载失败: '+e.message); }
+  }).catch(function(e){ /* 插件可能未加载 */ });
 }
 function updateBadge(s){
-  const b=$('badge');
+  var b=$('badge');
   if(!s || !s.last_attempt){ b.textContent='未上报'; b.className='badge'; return; }
-  const t=new Date(s.last_attempt).toLocaleString();
+  var t=new Date(s.last_attempt).toLocaleString();
   if(s.last_success){ b.textContent='上次上报成功 '+t; b.className='badge ok'; }
   else { b.textContent='上次上报失败 '+t; b.className='badge err'; }
 }
-
-$('form').addEventListener('submit', async e=>{
+$('form').addEventListener('submit', function(e){
   e.preventDefault();
-  try{
-    const r=await fetch('/api/config',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(collect())});
-    const data=await r.json();
-    if(!r.ok){ toast('保存失败: '+(data.error||r.status)); return; }
-    toast('已保存并应用');
-    load();
-  }catch(e){ toast('保存失败: '+e.message); }
+  var data = {
+    uuid: $('uuid').value, name: $('name').value, autostart: $('autostart').checked,
+    http: { listen: $('http_listen').value },
+    plugins: collectPlugins(schemas)
+  };
+  fetch('/api/config', {method:'POST', headers:{'Content-Type':'application/json'}, body: JSON.stringify(data)})
+    .then(function(r){ return r.json(); }).then(function(d){
+      if(!d.ok){ toast('保存失败: '+(d.error||'')); return; }
+      toast('已保存并应用'); load();
+    }).catch(function(e){ toast('保存失败: '+e.message); });
 });
-$('updateBtn').addEventListener('click', async ()=>{
-  try{
-    const r=await fetch('/api/update',{method:'POST'});
-    const data=await r.json();
-    if(data.ok){ toast('上报成功'); } else { toast('上报失败: '+(data.error||'')); }
-    load();
-  }catch(e){ toast('上报失败: '+e.message); }
+$('updateBtn').addEventListener('click', function(){
+  fetch('/api/update', {method:'POST'}).then(function(r){ return r.json(); }).then(function(d){
+    if(d.ok){ toast('上报成功'); } else { toast('上报失败: '+(d.error||'')); }
+    loadStatus();
+  }).catch(function(e){ toast('上报失败: '+e.message); });
 });
 load();
 </script>

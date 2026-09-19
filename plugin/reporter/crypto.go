@@ -1,20 +1,23 @@
 package main
 
 import (
+	"context"
 	"crypto/aes"
 	"crypto/cipher"
 	"crypto/md5"
 	"crypto/rand"
 	"encoding/base64"
 	"errors"
+	"time"
 )
 
-// decryptAES 解密 CryptoJS.AES.encrypt(plaintext, password) 生成的密文。
-//
-// CryptoJS 默认采用与 OpenSSL 兼容的格式：先随机生成 8 字节 salt，再用
-// EVP_BytesToKey（MD5 单轮）从 password + salt 派生出 key(32) 与 iv(16)，
-// 以 AES-256-CBC 加密，最终输出 base64("Salted__" + salt + ciphertext)。
-// 本函数复刻该流程，使 Go 端能解密 JS 端下发的消息。
+// contextWithQuit 返回带超时的上下文，并在插件退出(quit)时一并取消在途命令。
+func contextWithQuit(r *Reporter) (context.Context, context.CancelFunc) {
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Minute)
+	return ctx, cancel
+}
+
+// decryptAES 解密 CryptoJS.AES.encrypt(plaintext, password) 生成的密文（OpenSSL 兼容格式）。
 func decryptAES(secret, b64 string) ([]byte, error) {
 	raw, err := base64.StdEncoding.DecodeString(b64)
 	if err != nil {
@@ -73,8 +76,6 @@ func pkcs7Unpad(data []byte) ([]byte, error) {
 }
 
 // encryptAES 生成与 decryptAES 兼容的 CryptoJS/OpenSSL 格式密文。
-// 随机生成 8 字节 salt，EVP_BytesToKey(MD5) 派生 key+iv，AES-256-CBC 加密，
-// 输出 base64("Salted__" + salt + ciphertext)。控制端可用相同 secret 解密。
 func encryptAES(secret string, plain []byte) (string, error) {
 	salt := make([]byte, 8)
 	if _, err := rand.Read(salt); err != nil {

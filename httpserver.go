@@ -2,16 +2,30 @@ package main
 
 import (
 	"encoding/json"
+	"io"
 	"net/http"
+
+	"go-daemon/shared"
 )
 
-// routes 构建本地 HTTP 服务的路由（仅绑定 127.0.0.1）。
-func (a *App) routes() *http.ServeMux {
+// buildRoutes 构建本地 HTTP 服务的路由：基础路由 + 插件动态声明的路由。
+func (a *App) buildRoutes() *http.ServeMux {
 	mux := http.NewServeMux()
 	mux.HandleFunc("/", a.handleIndex)
 	mux.HandleFunc("/api/config", a.handleConfig)
-	mux.HandleFunc("/api/status", a.handleStatus)
-	mux.HandleFunc("/api/update", a.handleUpdate)
+
+	a.routeMu.Lock()
+	entries := make([]routeEntry, 0, len(a.routes))
+	for _, e := range a.routes {
+		entries = append(entries, e)
+	}
+	a.routeMu.Unlock()
+	for _, e := range entries {
+		e := e
+		mux.HandleFunc(e.rt.Path, func(w http.ResponseWriter, r *http.Request) {
+			a.forwardRoute(e, w, r)
+		})
+	}
 	return mux
 }
 
@@ -24,11 +38,14 @@ func (a *App) handleIndex(w http.ResponseWriter, r *http.Request) {
 	w.Write([]byte(configPageHTML))
 }
 
-// handleConfig: GET 返回当前配置；POST 应用新配置。
+// handleConfig: GET 返回配置 + 各插件 schema；POST 应用新配置。
 func (a *App) handleConfig(w http.ResponseWriter, r *http.Request) {
 	switch r.Method {
 	case http.MethodGet:
-		writeJSON(w, http.StatusOK, a.Config())
+		a.mu.RLock()
+		cfg := a.cfg
+		a.mu.RUnlock()
+		writeJSON(w, http.StatusOK, map[string]interface{}{"config": cfg, "schemas": a.plugins.Schemas()})
 	case http.MethodPost:
 		var newCfg Config
 		if err := json.NewDecoder(r.Body).Decode(&newCfg); err != nil {
@@ -45,30 +62,32 @@ func (a *App) handleConfig(w http.ResponseWriter, r *http.Request) {
 	}
 }
 
-// handleStatus 返回节点配置摘要与最近一次上报结果。
-func (a *App) handleStatus(w http.ResponseWriter, r *http.Request) {
-	if r.Method != http.MethodGet {
+// forwardRoute 将插件声明的 HTTP 路由请求转发给对应插件进程。
+func (a *App) forwardRoute(e routeEntry, w http.ResponseWriter, r *http.Request) {
+	if r.Method != e.rt.Method {
 		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
 		return
 	}
-	writeJSON(w, http.StatusOK, map[string]interface{}{
-		"config": a.Config(),
-		"status": a.state.Snapshot(),
-	})
-}
-
-// handleUpdate 立即触发一次上报。
-func (a *App) handleUpdate(w http.ResponseWriter, r *http.Request) {
-	if r.Method != http.MethodPost {
-		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
-		return
-	}
-	err := a.UploadNow()
+	body, err := io.ReadAll(r.Body)
 	if err != nil {
-		writeJSON(w, http.StatusOK, map[string]interface{}{"ok": false, "error": err.Error(), "status": a.state.Snapshot()})
+		http.Error(w, "read body failed", http.StatusBadRequest)
 		return
 	}
-	writeJSON(w, http.StatusOK, map[string]interface{}{"ok": true, "status": a.state.Snapshot()})
+	_ = r.Body.Close()
+	header := map[string]string{}
+	for k := range r.Header {
+		header[k] = r.Header.Get(k)
+	}
+	resp, err := e.p.Handle(e.rt.Path, shared.Request{Method: r.Method, Path: r.URL.Path, Header: header, Body: body})
+	if err != nil {
+		http.Error(w, err.Error(), http.StatusInternalServerError)
+		return
+	}
+	for k, v := range resp.Header {
+		w.Header().Set(k, v)
+	}
+	w.WriteHeader(resp.StatusCode)
+	w.Write(resp.Body)
 }
 
 func writeJSON(w http.ResponseWriter, status int, v interface{}) {
