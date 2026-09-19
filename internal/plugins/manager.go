@@ -77,6 +77,7 @@ func (m *Manager) LoadAll(plugins map[string]json.RawMessage, identity shared.Id
 
 func (m *Manager) loadOne(name, path string, bucket json.RawMessage, identity shared.Identity) {
 	cmd := exec.Command(path)
+	suppressConsole(cmd)
 	cmd.Env = append(os.Environ(), "UFS_PARENT_PID="+strconv.Itoa(os.Getpid()))
 	client := plugin.NewClient(&plugin.ClientConfig{
 		HandshakeConfig: shared.HandshakeConfig,
