@@ -3,16 +3,16 @@
 set -euo pipefail
 
 VERSION="${VERSION:-dev}"
-LDFLAGS="-X main.version=$VERSION"
+LDFLAGS="-s -w -X main.version=$VERSION"
 PLUGIN_DIR="plugins"
 mkdir -p "$PLUGIN_DIR"
 
 echo "==> 构建宿主 (headless)"
-CGO_ENABLED=0 go build -tags headless -ldflags "$LDFLAGS" -o "go-daemon-headless" .
+CGO_ENABLED=0 go build -trimpath -tags headless -ldflags "$LDFLAGS" -o "go-daemon-headless" .
 
 echo "==> 构建宿主 (GUI, windows)"
 CGO_ENABLED=0 GOOS=windows GOARCH=amd64 \
-  go build -ldflags "-H=windowsgui $LDFLAGS" -o "go-daemon.exe" .
+  go build -trimpath -ldflags "-H=windowsgui $LDFLAGS" -o "go-daemon.exe" .
 
 if [ -d plugin ]; then
   for d in plugin/*/; do
@@ -21,7 +21,7 @@ if [ -d plugin ]; then
     out="$PLUGIN_DIR/$name.exe"
     echo "==> 构建插件 $name -> $out"
     CGO_ENABLED=0 GOOS=windows GOARCH=amd64 \
-      go build -ldflags "$LDFLAGS" -o "$out" "./plugin/$name"
+      go build -trimpath -ldflags "$LDFLAGS" -o "$out" "./plugin/$name"
   done
 else
   echo "（无 plugin/ 目录，跳过插件构建）"

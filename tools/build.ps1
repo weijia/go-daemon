@@ -20,7 +20,7 @@ Set-Location $root
 
 $ErrorActionPreference = 'Stop'
 
-$ldflags = "-X main.version=$Version"
+$ldflags = "-s -w -X main.version=$Version"
 $pluginDir = "plugins"
 
 if (!(Test-Path $pluginDir)) {
@@ -31,9 +31,9 @@ function Build-Host {
     param([string]$Tag, [string]$Out)
     Write-Host "==> 构建宿主 ($Tag) -> $Out"
     if ($Tag) {
-        & go build -ldflags "-H=windowsgui $ldflags" -tags $Tag -o $Out .
+        & go build -trimpath -ldflags "-H=windowsgui $ldflags" -tags $Tag -o $Out .
     } else {
-        & go build -ldflags "-H=windowsgui $ldflags" -o $Out .
+        & go build -trimpath -ldflags "-H=windowsgui $ldflags" -o $Out .
     }
 }
 
@@ -51,7 +51,7 @@ if (Test-Path plugin) {
         $name = $_.Name
         $out = Join-Path $pluginDir ($name + ".exe")
         Write-Host "==> 构建插件 $name -> $out"
-        go build -ldflags $ldflags -o $out ./plugin/$name
+        go build -trimpath -ldflags $ldflags -o $out ./plugin/$name
     }
 } else {
     Write-Host "（无 plugin/ 目录，跳过插件构建）"
